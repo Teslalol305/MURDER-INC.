@@ -812,3 +812,9 @@ The integration review of the first v7 package asked four things. Decisions, wit
 - **Frame time is reported as a relative figure, not as the 60 fps bar.** Under the box's A4000 emulation load the unchanged Block reads 20.6 ms GPU at the lowest picture, Canal 18.6, Midtown 24.3 (30 fps step). Midtown is about 18 % over the Block; no cut was made (four sets of console variables tried, none changed it), and the docs no longer say the bar is met.
 - **Not decided here, left open on purpose:** aim assist and lock-on in a person's hands, the A4000's own frame time, why Midtown's guide plan has no route from the roof start.
 
+
+## 2026-11-28 ~14:10 UTC: v7 is live on E3DS (three maps)
+
+- Uploaded from box B's owner browser (the owner signed in): package of commit bc27c30, 2.39 GiB, zip sha256 d59466f1...; it includes the v6.1 Loadout fix (attachments beside the rack, no flicker), so v6.1 was not uploaded separately.
+- E3DS: upload 23 s, prepare 37 s, test passed in 1 min 19 s, distribution to the USA and France machines 3 min. MurderInc is Version 7, which the project link streams; Versions 4, 5 and 6 are kept for rollback.
+- Open, to be checked in a person's play on the E3DS page: Midtown's frame time (about 18 % over the Block on the box's emulation), aim assist on the new maps, the website progress bridge round trip.
