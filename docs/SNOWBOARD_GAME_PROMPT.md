@@ -42,6 +42,106 @@ The same studio already shipped a streamed Unreal game this way, so follow the t
   - golden-hour or bluebird-day lighting.
 - **Only invented names** on signs, sponsors and banners. No real brands, resorts, athletes or likenesses.
 
+## 1a. PHYSICS IS THE CORE OF THIS GAME (build it first, test it hardest)
+
+The make-or-break problems in snowboard games are three things:
+- jumps that feel floaty or snap;
+- rails that the rider sticks to or falls off for no reason;
+- snow that does not react to the board.
+
+Treat the physics as its own lane, staffed from hour one, with its own tests and a tuning file. It owns the feel of the game; art and menus come second.
+
+### Board and rider model
+
+- **Use one custom, fixed-step board simulation, not a generic character movement component.**
+  - It runs at a fixed 120 Hz substep, independent of frame rate.
+  - Ride on the terrain with Chaos physics only for collision queries and the crash ragdoll.
+  - It is deterministic: the same inputs give the same run, so runs can be recorded as golden replays and replayed byte for byte in tests.
+- **State:**
+  - the board's position, velocity, orientation and angular velocity;
+  - the edge angle (heel/toe), the lean, the crouch/pop charge;
+  - the contact state: ground, air, rail or crash.
+  - The rider's body is animation driven by this state (lean, crouch, arms for balance) plus IK for the feet on the bindings and the hands on grabs. The animation never moves the board.
+- **Ground forces**, every one a tunable value in `Content/Data/physics.json`, never a magic number in code:
+  - gravity along the slope;
+  - **edge grip:** lateral force from the edge angle × the snow's grip, which breaks into a skid past a slip limit, so an over-carved turn washes out instead of turning on rails;
+  - snow drag that depends on the snow type (groomed, powder, ice, slush) and the board's base speed stat;
+  - air drag ∝ v² with a tuck that lowers it;
+  - **carve turning** from the sidecut radius and edge angle (radius ≈ sidecut / cos(edge)), so harder edging gives tighter, faster carves;
+  - powder floats the nose: the board sinks and slows unless the rider leans back.
+- **Terrain contact:** four contact probes (nose, tail, heel and toe edges) against the landscape and features. Use the surface normal and a terrain-type lookup for grip and drag. Board flex smooths small bumps (a spring per probe).
+
+### Jumps
+
+- **Pop:** an ollie impulse scaled by charge time and the board's pop stat, added along the surface normal on top of the takeoff velocity from the lip.
+  - A real kicker throws you by its lip angle and your speed.
+  - A pop timed in the last 0.15 s before the lip adds height. Popping early or late adds less.
+- **Air:** true projectile motion (gravity, air drag), with no hidden hang time or arc clamping.
+  - Spins and flips come from angular velocity set at takeoff by input (pre-wind) plus a small in-air adjust.
+  - Momentum is conserved. A tuck speeds rotation, extending slows it.
+  - Grabs are animation plus a small stabilising torque.
+- **Landing**, judged by how the board meets the landing slope:
+  - **clean:** board aligned within about 15°, rotation finished within about 20°. You keep most speed, minus a small impact loss.
+  - **sketchy:** within about 35° or 45°. Speed is lost, there's a wobble animation and a short control dampening.
+  - **crash:** beyond that, or landing flat or on the knuckle from a big gap. It switches to a Chaos ragdoll with the board's velocity, then a reset on the line after 2 to 3 s.
+  - Flat-landing impact is computed from the vertical speed into the surface, so a well-built landing slope lets riders land huge jumps, as in real parks.
+- **Tests:** for each kicker in the course data, the checker and an automated test simulate takeoffs at the design speed ±10 %. They assert that the rider lands on the landing slope, past the knuckle and before the flat.
+
+### Rails and boxes
+
+- **Rails are splines**, with rail type, width and friction in the course data.
+- **Snap to the rail with a forgiving capture:**
+  - the board's path must cross within about 0.35 m of the rail line, coming down onto it or popping up to it, at a board angle that matches a trick: 50-50 within ±25°, board-slide at 90° ±25°, nose/tail press;
+  - capture is never just because the rider is near: an angle or direction that does not fit makes the rider bounce off or crash. No magnetic sticking.
+- **On the rail:**
+  - the board moves along the spline with friction that depends on the material (metal is faster than plastic box);
+  - a balance value drifts with speed, rail kinks and the rail's tilt; the player corrects it with left/right (a meter on the HUD for the first runs, then off);
+  - running out of balance makes the rider fall off to the low side;
+  - kinks and down rails change direction and slope along the spline; the rider keeps momentum through them;
+  - the rider leaves at the rail end or on a jump, with the spline's tangent velocity plus pop, and can spin out (270° off).
+- **Tests:** a rail test drives approaches at different angles and speeds. Assert:
+  - capture or rejection is as specified;
+  - no jitter on the rail;
+  - exit speeds are continuous;
+  - a kinked rail is ridable end to end at the design speed.
+
+### Snow that reacts to the board (the look of the physics)
+
+- **Spray from the edge**, a Niagara system driven every frame by the simulation, not by animation events:
+  - the emission rate and particle speed come from the edge's lateral slip speed and edge angle × the snow type;
+  - a hard carve on groomed snow throws a thin, fast sheet of spray behind and outward from the edge in contact (heel or toe), opposite to the turn;
+  - a skid or a stop throws a big rooster-tail wall;
+  - powder throws a thick, slow, billowing cloud that hangs and drifts with the wind;
+  - ice throws little spray and a scraping sound;
+  - particles inherit the board's velocity plus the edge's outward normal, fall with gravity and drag, collide coarsely with the terrain, and fade into wind-blown powder dust;
+  - use GPU particles with a fixed budget, LOD by distance, and a cheap path for the SM5 stream target.
+- **Trails in the snow:**
+  - the board writes its edge-contact width and depth into a runtime virtual texture or a render-target trail, which deforms or normal-maps the snow;
+  - a carve leaves a thin deep line, a skid leaves a wide smeared track, powder leaves a trench;
+  - trails persist for the run.
+- **Landing puffs and rail spray:** a landing makes a burst sized by the impact; a rail kicks a small puff on capture and drips snow along a box.
+- **Sound follows the same simulation values:** carve hiss pitch by speed and edge angle, a skid scrape, a landing thud by impact, a rail grind by material and speed.
+- **Tests and checks:** record the spray emitter's parameters during a golden run and assert they follow slip, edge and snow type. Look at stills of heel carve, toe carve, skid stop and powder turn, and at a short clip of each, from the chase cam.
+
+### Tuning and feel
+
+- **Every constant lives in `physics.json`**, along with per-board stats and per-snow-type values. A debug overlay shows:
+  - speed, edge angle, slip and contact state;
+  - the predicted jump arc;
+  - rail balance;
+  - the spray emission values.
+- **Sanity numbers to aim for:**
+  - top speed on a straight about 60 to 75 km/h;
+  - a medium kicker (about 12 m gap) clears at about 40 to 45 km/h;
+  - a 360 needs about 0.8 to 1.0 s of air;
+  - a hard carve holds about 1.5 to 2 g.
+- **Measure each number in a test** and record it in `docs/PHYSICS.md`.
+- **A dedicated "feel" check before each release:**
+  - an independent agent plays the course through the stream, with controller and keyboard;
+  - it records the debug overlay;
+  - it reports floaty or snappy air, rail stickiness, a lost edge, missing or wrong spray, and landings judged wrongly;
+  - fixes go into the tuning file first, and code only when the model is wrong.
+
 ## 2. The bar (the same as the shipped game)
 
 - **60 fps held on E3DS's class of card** (an RTX A4000-class GPU, 8 CPU threads):
@@ -113,7 +213,8 @@ The same studio already shipped a streamed Unreal game this way, so follow the t
 ### Orchestration (workflow / sub-agents)
 
 - **Split the build into parallel lanes from hour one**, each in its own clone, and merge often:
-  1. gameplay core (board physics, tricks, scoring, golden tests);
+  1. **physics, the most important lane:** the board simulation, jumps, rails, the snow spray and trails driven by the simulation, and the physics tests (section 1a). Give it the strongest model and an independent physics reviewer;
+  1b. gameplay on top of the physics: tricks, scoring, golden tests;
   2. characters;
   3. course data and Blender features;
   4. Unreal map and look;
@@ -139,4 +240,7 @@ The same studio already shipped a streamed Unreal game this way, so follow the t
 
 1. Create the repo layout (`unreal/<Game>`, `tools/box`, `tools/course`, `art/blender`, `docs`). Write `docs/PLAN.md` in one page: lanes, a day-by-day target and the bar of section 2.
 2. Ask me to approve the GPU price, rent two boxes and run the setup script on both.
-3. Start the lanes in parallel the same hour. Give me the first playable grey-box run (a rider carving down a test slope with one jump) by the end of day 1, with pictures.
+3. Start the lanes in parallel the same hour. Give me the first playable grey-box run by the end of day 1, with pictures:
+   - a rider carving down a test slope with one jump and one rail;
+   - spray coming off the edge;
+   - the physics debug overlay showing speed, edge, slip, the jump arc and rail balance.
